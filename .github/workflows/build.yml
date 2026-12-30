@@ -62,6 +62,7 @@ jobs:
           disable-animations: true
           script: |
             adb install -r -g SamsungDialer-16.4.50.3-port.apk
+            for p in READ_PHONE_STATE READ_PHONE_NUMBERS CALL_PHONE READ_CALL_LOG WRITE_CALL_LOG ANSWER_PHONE_CALLS READ_CONTACTS WRITE_CONTACTS RECORD_AUDIO POST_NOTIFICATIONS; do adb shell pm grant com.samsung.android.dialer android.permission.$p || true; done
             adb shell cmd role add-role-holder android.app.role.DIALER com.samsung.android.dialer || true
             adb shell cmd telecom set-default-dialer com.samsung.android.dialer || true
             adb shell cmd role get-role-holders android.app.role.DIALER || true

@@ -29,6 +29,13 @@ if 'requestLegacyExternalStorage' not in s:
 print('manifest patched')
 s = re.sub(r' android:sharedUserId="[^"]*"', '', s)
 s = s.replace(' coreApp="true"', '')
+
+# Dialer: ensure runtime phone permissions declared (IMS cache thread
+# crashes without READ_PHONE_STATE on non-Samsung)
+for perm in ('READ_PHONE_STATE','READ_PHONE_NUMBERS','CALL_PHONE','READ_CALL_LOG','WRITE_CALL_LOG','ANSWER_PHONE_CALLS','MANAGE_OWN_CALLS','READ_CONTACTS','WRITE_CONTACTS','RECORD_AUDIO','POST_NOTIFICATIONS'):
+    if f'android.permission.{perm}' not in s:
+        s=s.replace('</manifest>', f'    <uses-permission android:name="android.permission.{perm}"/>\n</manifest>')
+
 open(manifest, 'w').write(s)
 yml = os.path.join(root, 'apktool.yml')
 if os.path.exists(yml):
