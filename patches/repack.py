@@ -2,7 +2,7 @@
 """Repack deflating everything except baseline profiles (stored)."""
 import sys,zipfile
 src,dst=sys.argv[1],sys.argv[2]
-STORE={'assets/dexopt/baseline.prof','assets/dexopt/baseline.profm'}
+STORE={'resources.arsc','assets/dexopt/baseline.prof','assets/dexopt/baseline.profm'}
 with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst,'w') as zout:
  for item in zin.infolist():
   n=item.filename
