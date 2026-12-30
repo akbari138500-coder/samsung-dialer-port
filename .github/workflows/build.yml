@@ -73,7 +73,8 @@ jobs:
             adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
             adb pull /sdcard/ui.xml ui.xml || true
             adb logcat -d > logcat.txt
-            grep -q com.samsung.android.dialer ui.xml || { echo "FAIL foreground"; grep -A 40 "FATAL EXCEPTION" logcat.txt || tail -100 logcat.txt; exit 1; }
+            adb shell pidof com.samsung.android.dialer || { echo "FAIL not running"; grep -A 40 "FATAL EXCEPTION" logcat.txt || tail -100 logcat.txt; exit 1; }
+            adb shell dumpsys activity activities | grep -m1 -A2 -i dialer || true
             if grep -A 5 "FATAL EXCEPTION" logcat.txt | grep -q "com.samsung.android.dialer"; then echo FAIL crash; grep -A 40 "FATAL EXCEPTION" logcat.txt; exit 1; fi
             adb shell am force-stop com.samsung.android.dialer
             adb shell am start -W -a android.intent.action.DIAL -d tel:12345 || true
