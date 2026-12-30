@@ -40,7 +40,7 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > port.jks; PASS="$KEYSTORE_PASS";
           else keytool -genkeypair -keystore port.jks -alias port -keyalg RSA -keysize 2048 -validity 10000 -storepass dialerport -keypass dialerport -dname 'CN=Mahdi Dialer Port, O=Pet, C=IR'; PASS=dialerport; echo "::warning::Ephemeral CI key"; fi
           ./build-tools/apksigner sign --ks port.jks --ks-pass pass:$PASS --key-pass pass:$PASS --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out SamsungDialer-16.4.50.3-port.apk aligned.apk
-          ./build-tools/apksigner verify --verbose SamsungDialer-16.4.50.3-port.apk
+          ./build-tools/apksigner verify --verbose --print-certs SamsungDialer-16.4.50.3-port.apk
           ./build-tools/aapt2 dump badging SamsungDialer-16.4.50.3-port.apk | head -6
           sha256sum SamsungDialer-16.4.50.3-port.apk; ls -lh SamsungDialer-16.4.50.3-port.apk
       - name: Closure-verify built APK
@@ -61,30 +61,48 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            adb install -r -g SamsungDialer-16.4.50.3-port.apk
-            for p in READ_PHONE_STATE READ_PHONE_NUMBERS CALL_PHONE READ_CALL_LOG WRITE_CALL_LOG ANSWER_PHONE_CALLS READ_CONTACTS WRITE_CONTACTS RECORD_AUDIO POST_NOTIFICATIONS; do adb shell pm grant com.samsung.android.dialer android.permission.$p || true; done
-            adb shell cmd role add-role-holder android.app.role.DIALER com.samsung.android.dialer || true
-            adb shell cmd telecom set-default-dialer com.samsung.android.dialer || true
-            adb shell cmd role get-role-holders android.app.role.DIALER || true
+            # Phase 1: Mahdi first-launch path (CMF crash 2026-12-30 17:10):
+            # install WITHOUT -g, no runtime grants, WRITE_SETTINGS denied.
+            adb install -r SamsungDialer-16.4.50.3-port.apk
+            adb shell appops set com.samsung.android.dialer WRITE_SETTINGS ignore || true
             adb logcat -c
             adb shell monkey -p com.samsung.android.dialer -c android.intent.category.LAUNCHER 1
             sleep 25
+            adb shell am broadcast -a android.net.wifi.STATE_CHANGE || true
+            sleep 5
             adb exec-out screencap -p > smoke.png
             adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
             adb pull /sdcard/ui.xml ui.xml || true
             adb logcat -d > logcat.txt
-            adb shell pidof com.samsung.android.dialer || { echo "FAIL not running"; grep -A 40 "FATAL EXCEPTION" logcat.txt || tail -100 logcat.txt; exit 1; }
-            adb shell dumpsys activity activities | grep -m1 -A2 -i dialer || true
-            if grep -A 5 "FATAL EXCEPTION" logcat.txt | grep -q "com.samsung.android.dialer"; then echo FAIL crash; grep -A 40 "FATAL EXCEPTION" logcat.txt; exit 1; fi
+            adb shell pidof com.samsung.android.dialer || { echo "FAIL phase1 not running (no grants)"; grep -A 40 "FATAL EXCEPTION" logcat.txt || tail -100 logcat.txt; exit 1; }
+            if grep -A 5 "FATAL EXCEPTION" logcat.txt | grep -q "com.samsung.android.dialer"; then echo FAIL phase1 crash; grep -A 40 "FATAL EXCEPTION" logcat.txt; exit 1; fi
+            echo "OK phase1 first launch without grants, no FATAL"
+            # Phase 2: grant runtime permissions, relaunch with WRITE_SETTINGS
+            # still denied (the 17:10:12 DialtactsActivity.onStart crash).
+            for p in READ_PHONE_STATE READ_PHONE_NUMBERS CALL_PHONE READ_CALL_LOG WRITE_CALL_LOG ANSWER_PHONE_CALLS READ_CONTACTS WRITE_CONTACTS RECORD_AUDIO POST_NOTIFICATIONS; do adb shell pm grant com.samsung.android.dialer android.permission.$p || true; done
+            adb shell cmd role add-role-holder android.app.role.DIALER com.samsung.android.dialer || true
+            adb shell cmd telecom set-default-dialer com.samsung.android.dialer || true
+            adb shell cmd role get-role-holders android.app.role.DIALER || true
             adb shell am force-stop com.samsung.android.dialer
-            adb shell am start -W -a android.intent.action.DIAL -d tel:12345 || true
-            sleep 15
+            adb logcat -c
+            adb shell monkey -p com.samsung.android.dialer -c android.intent.category.LAUNCHER 1
+            sleep 25
             adb exec-out screencap -p > smoke2.png
             adb shell uiautomator dump /sdcard/ui2.xml >/dev/null 2>&1 || true
             adb pull /sdcard/ui2.xml ui2.xml || true
             adb logcat -d > logcat2.txt
-            if grep -A 5 "FATAL EXCEPTION" logcat2.txt | grep -q "com.samsung.android.dialer"; then echo FAIL crash2; grep -A 40 "FATAL EXCEPTION" logcat2.txt; exit 1; fi
-            echo "OK dialer alive, no FATAL"
+            adb shell pidof com.samsung.android.dialer || { echo "FAIL phase2 not running"; grep -A 40 "FATAL EXCEPTION" logcat2.txt || tail -100 logcat2.txt; exit 1; }
+            adb shell dumpsys activity activities | grep -m1 -A2 -i dialer || true
+            if grep -A 5 "FATAL EXCEPTION" logcat2.txt | grep -q "com.samsung.android.dialer"; then echo FAIL phase2 crash; grep -A 40 "FATAL EXCEPTION" logcat2.txt; exit 1; fi
+            echo "OK phase2 relaunch grants+WRITE_SETTINGS denied, no FATAL"
+            # Phase 3: DIAL intent
+            adb shell am force-stop com.samsung.android.dialer
+            adb shell am start -W -a android.intent.action.DIAL -d tel:12345 || true
+            sleep 15
+            adb exec-out screencap -p > smoke3.png
+            adb logcat -d > logcat3.txt
+            if grep -A 5 "FATAL EXCEPTION" logcat3.txt | grep -q "com.samsung.android.dialer"; then echo FAIL phase3 crash; grep -A 40 "FATAL EXCEPTION" logcat3.txt; exit 1; fi
+            echo "OK dialer alive all phases, no FATAL"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -93,8 +111,10 @@ jobs:
             SamsungDialer-16.4.50.3-port.apk
             smoke.png
             smoke2.png
+            smoke3.png
             logcat.txt
             logcat2.txt
+            logcat3.txt
             ui.xml
             ui2.xml
             AUDIT.md
